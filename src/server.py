@@ -1,19 +1,17 @@
 import os
-import psycopg2
-import psycopg2.extras
 import sqlite3
 import xml.etree.ElementTree as ET
 
-from flask import Flask, request, jsonify, abort
+import psycopg2
+import psycopg2.extras
+from flask import Flask, abort, jsonify
 from flask_restx import Resource, reqparse
 from osgeo import ogr
 from qwc_services_core.api import Api, CaseInsensitiveArgument
 from qwc_services_core.app import app_nocache
 from qwc_services_core.auth import auth_manager, optional_auth
-from qwc_services_core.tenant_handler import (
-    TenantHandler, TenantPrefixMiddleware, TenantSessionInterface)
 from qwc_services_core.runtime_config import RuntimeConfig
-
+from qwc_services_core.tenant_handler import TenantHandler, TenantPrefixMiddleware, TenantSessionInterface
 
 # Flask application
 app = Flask(__name__)
@@ -67,7 +65,7 @@ class ObjInfo(Resource):
         dataset_config = info_datasets.get(tileset)
 
         if not dataset_config:
-            app.logger.debug("No dataset configured for tileset %s" % tileset)
+            app.logger.debug(f"No dataset configured for tileset {tileset}")
             return jsonify([])
 
         attribute_aliases = dataset_config.get("attribute_aliases", {})
@@ -78,18 +76,20 @@ class ObjInfo(Resource):
 
             ds = ogr.Open(dataset_config.get("dataset"))
             if ds is None:
-                app.logger.warning("Failed to open dataset '%s'" % dataset_config.get("dataset"))
+                app.logger.warning(f"Failed to open dataset '{dataset_config.get('dataset')}'")
                 abort(500)
 
             # Get the requested layer
             layer = ds.GetLayerByName(dataset_config.get("layername"))
             if layer is None:
-                app.logger.warning("Cannot find layer '%s' in dataset '%s'" % (dataset_config.get("layername"), dataset_config.get("dataset")))
+                app.logger.warning(
+                    f"Cannot find layer '{dataset_config.get('layername')}' in dataset '{dataset_config.get('dataset')}'"
+                )
                 abort(500)
 
             idfield = dataset_config.get("idfield")
             if not idfield:
-                app.logger.warning("No id field configured for dataset '%s'" % dataset_config.get("dataset"))
+                app.logger.warning(f"No id field configured for dataset '{dataset_config.get('dataset')}'")
                 abort(500)
 
             filter_expr = f"{idfield} = '{objectid}'"
@@ -97,7 +97,7 @@ class ObjInfo(Resource):
 
             feature = layer.GetNextFeature()
             if not feature:
-                app.logger.debug("No matches for %s" % filter_expr)
+                app.logger.debug(f"No matches for {filter_expr}")
                 return jsonify([])
 
             defn = layer.GetLayerDefn()
@@ -116,16 +116,16 @@ class ObjInfo(Resource):
             cursor = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
             # Get name of geometry column
             schema, table = ("public." + dataset_config.get("layername")).split(".")[-2:]
-            sql = """
+            sql = f"""
                 SELECT f_geometry_column
                 FROM geometry_columns
                 WHERE f_table_schema = '{schema}'
                 AND f_table_name = '{table}'
-            """.format(schema=schema, table=table)
+            """
             cursor.execute(sql)
             row = cursor.fetchone()
             geom_column = row[0] if row else None
-            app.logger.debug("Detected geometry column '%s'" % geom_column)
+            app.logger.debug(f"Detected geometry column '{geom_column}'")
             sql = "SELECT * from {layername} WHERE {idfield} = %s".format(
                 layername=dataset_config.get("layername"),
                 idfield=dataset_config.get("idfield")
@@ -143,7 +143,7 @@ class ObjInfo(Resource):
             cursor.close()
             conn.close()
         else:
-            app.logger.warning("Unsupported dataset type '%s'" % dataset_config.get("type"))
+            app.logger.warning(f"Unsupported dataset type '{dataset_config.get('type')}'")
             abort(500)
 
         return jsonify(attributes)
@@ -171,12 +171,12 @@ class Stylesheet(Resource):
         dataset_config = info_datasets.get(tileset)
 
         if not dataset_config:
-            app.logger.debug("No dataset configured for tileset %s" % tileset)
+            app.logger.debug(f"No dataset configured for tileset {tileset}")
             return jsonify({})
 
         style_config = dataset_config.get("styles", {}).get(stylename)
         if not style_config:
-            app.logger.debug("No style with name %s configured for tileset %s" % (stylename, tileset))
+            app.logger.debug(f"No style with name {stylename} configured for tileset {tileset}")
             return jsonify({})
 
         # Read SLD via query / filename
@@ -194,8 +194,10 @@ class Stylesheet(Resource):
                 cursor.execute(style_config["query"])
                 row = cursor.fetchone()
                 sld_xml = row[0] if row else None
-            except:
-                app.logger.warning("Failed to query stylesheet from tileset '%s' via '%s'" % (tileset, style_config["query"]))
+            except Exception:
+                app.logger.warning(
+                    f"Failed to query stylesheet from tileset '{tileset}' via '{style_config['query']}'"
+                )
             conn.close()
         elif style_config.get("filename"):
             try:
@@ -203,10 +205,12 @@ class Stylesheet(Resource):
                     sld_xml = fh.read()
             except Exception as e:
                 app.logger.debug(str(e))
-                app.logger.warning("Failed to query stylesheet from tileset '%s' from filename '%s'" % (tileset, style_config["filename"]))
+                app.logger.warning(
+                    f"Failed to query stylesheet from tileset '{tileset}' from filename '{style_config['filename']}'"
+                )
 
         if sld_xml is None:
-            app.logger.warning("No stylesheet found for tileset '%s'" % tileset)
+            app.logger.warning(f"No stylesheet found for tileset '{tileset}'")
             return jsonify({})
 
         # Convert SLD to 3d tiles style language
@@ -256,36 +260,37 @@ class Stylesheet(Resource):
 
     def parse_ogc_filter(self, filter_elem, ns):
         """Convert basic OGC filters to 3D Tiles style condition strings."""
-        if filter_elem.tag == "{%s}Or" % ns["ogc"]:
+        ogcNs = '{%s}' % ns["ogc"]  # noqa: UP031
+        if filter_elem.tag == f"{ogcNs}Or":
             return "(" + " || ".join(
                 self.parse_ogc_filter(child, ns) for child in filter_elem
             ) + ")"
-        elif filter_elem.tag == "{%s}And" % ns["ogc"]:
+        elif filter_elem.tag == f"{ogcNs}And":
             return "(" + " && ".join(
                 self.parse_ogc_filter(child, ns) for child in filter_elem
             ) + ")"
-        elif filter_elem.tag == "{%s}Not" % ns["ogc"] and len(filter_elem) == 1:
-            return "!(" + self.parse_ogc_filter(child, ns) + ")"
+        elif filter_elem.tag == f"{ogcNs}Not" and len(filter_elem) == 1:
+            return "!(" + self.parse_ogc_filter(filter_elem[0], ns) + ")"
         else:
             prop_name = filter_elem.find('ogc:PropertyName', ns).text
 
-            if filter_elem.tag == "{%s}PropertyIsEqualTo" % ns["ogc"]:
+            if filter_elem.tag == f"{ogcNs}PropertyIsEqualTo":
                 operator = "==="
-            elif filter_elem.tag == "{%s}PropertyIsNotEqualTo" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsNotEqualTo":
                 operator = "!=="
-            elif filter_elem.tag == "{%s}PropertyIsLessThan" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsLessThan":
                 operator = "<"
-            elif filter_elem.tag == "{%s}PropertyIsGreaterThan" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsGreaterThan":
                 operator = ">"
-            elif filter_elem.tag == "{%s}PropertyIsLessThanOrEqualTo" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsLessThanOrEqualTo":
                 operator = "<="
-            elif filter_elem.tag == "{%s}PropertyIsGreaterThanOrEqualTo" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsGreaterThanOrEqualTo":
                 operator = ">="
-            elif filter_elem.tag == "{%s}PropertyIsBetween" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsBetween":
                 lower = filter_elem.find('ogc:LowerBoundary', ns).text
                 upper = filter_elem.find('ogc:UpperBoundary', ns).text
                 return f"(${{{prop_name}}} >= ${lower} && === ${{{prop_name}}} <= ${upper})"
-            elif filter_elem.tag == "{%s}PropertyIsNull" % ns["ogc"]:
+            elif filter_elem.tag == f"{ogcNs}PropertyIsNull":
                 return f"${{{prop_name}}} === null"
             else:
                 return "false"
