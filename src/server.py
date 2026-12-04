@@ -3,8 +3,7 @@ import os
 import sqlite3
 import xml.etree.ElementTree as ET
 
-import psycopg2
-import psycopg2.extras
+import psycopg
 from flask import Flask, abort, jsonify, request
 from flask_restx import Resource, fields, reqparse
 from osgeo import ogr
@@ -113,8 +112,8 @@ class ObjInfo(Resource):
                     "value": feature.GetField(field_name)
                 })
         elif dataset_config.get("type") == "postgres":
-            conn = psycopg2.connect(dataset_config.get("dataset"))
-            cursor = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+            conn = psycopg.connect(dataset_config.get("dataset"))
+            cursor = conn.cursor(row_factory=psycopg.rows.dict_row)
             # Get name of geometry column
             schema, table = ("public." + dataset_config.get("layername")).split(".")[-2:]
             sql = f"""
@@ -125,7 +124,7 @@ class ObjInfo(Resource):
             """
             cursor.execute(sql)
             row = cursor.fetchone()
-            geom_column = row[0] if row else None
+            geom_column = row['f_geometry_column'] if row else None
             app.logger.debug(f"Detected geometry column '{geom_column}'")
             sql = "SELECT * from {layername} WHERE {idfield} = %s".format(
                 layername=dataset_config.get("layername"),
@@ -186,7 +185,7 @@ class Stylesheet(Resource):
             if dataset_config.get("type") == "gpkg":
                 conn = sqlite3.connect(dataset_config.get("dataset"))
             elif dataset_config.get("type") == "postgres":
-                conn = psycopg2.connect(dataset_config.get("dataset"))
+                conn = psycopg.connect(dataset_config.get("dataset"))
             else:
                 app.logger.warning("Querying style via SQL only supported for gpkg/postgres")
                 return jsonify({})
