@@ -1,11 +1,12 @@
+import json
 import os
 import sqlite3
 import xml.etree.ElementTree as ET
 
 import psycopg2
 import psycopg2.extras
-from flask import Flask, abort, jsonify
-from flask_restx import Resource, reqparse
+from flask import Flask, abort, jsonify, request
+from flask_restx import Resource, fields, reqparse
 from osgeo import ogr
 from qwc_services_core.api import Api, CaseInsensitiveArgument
 from qwc_services_core.app import app_nocache
@@ -58,10 +59,10 @@ class ObjInfo(Resource):
         objectid = args["objectid"]
 
         tenant = tenant_handler.tenant()
-        config_handler = RuntimeConfig("tileinfo", app.logger)
+        config_handler = RuntimeConfig("tileinfo", app.logger, 'qwc-3d-tile-info-service.json')
         config = config_handler.tenant_config(tenant)
 
-        info_datasets = config.get("info_datasets", {})
+        info_datasets = config.get("info_datasets")
         dataset_config = info_datasets.get(tileset)
 
         if not dataset_config:
@@ -164,10 +165,10 @@ class Stylesheet(Resource):
         stylename = args["stylename"] or "default"
 
         tenant = tenant_handler.tenant()
-        config_handler = RuntimeConfig("tileinfo", app.logger)
+        config_handler = RuntimeConfig("tileinfo", app.logger, 'qwc-3d-tile-info-service.json')
         config = config_handler.tenant_config(tenant)
 
-        info_datasets = config.get("info_datasets", {})
+        info_datasets = config.get("info_datasets")
         dataset_config = info_datasets.get(tileset)
 
         if not dataset_config:
@@ -297,6 +298,33 @@ class Stylesheet(Resource):
 
             literal = filter_elem.find('ogc:Literal', ns).text
             return f"${{{prop_name}}} {operator} {literal}"
+
+""" service info endpoint """
+@api.route("/service_info")
+class ServiceInfo(Resource):
+    def get(self):
+        return jsonify({
+            "name": "tileinfo"
+        })
+
+""" schema endpoint """
+@api.route("/schema.json")
+class ConfigSchema(Resource):
+    def get(self):
+        with open(RuntimeConfig.schema_path('qwc-3d-tile-info-service.json')) as fh:
+            return jsonify(json.load(fh))
+
+""" config validation endpoint """
+@api.route("/validate_config")
+class ValidateConfig(Resource):
+    @api.expect((fields.Raw(), "JSON service config"))
+    def post(self):
+        handler = RuntimeConfig("tileinfo", app.logger, 'qwc-3d-tile-info-service.json')
+        config = request.get_json()
+        if config is None:
+            return jsonify({"errors": "Invalid or missing JSON payload"}), 400
+
+        return jsonify(handler.validate(config))
 
 """ readyness probe endpoint """
 @app.route("/ready", methods=['GET'])
